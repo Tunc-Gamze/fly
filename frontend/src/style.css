@@ -909,3 +909,77 @@ footer small {
   color: #6d8768;
   white-space: nowrap;
 }
+
+.discovery-progress {
+  margin-top: 22px;
+  padding: 22px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+.coverage-copy {
+  flex: 1;
+  min-width: 0;
+}
+.coverage-copy > small {
+  display: block;
+  color: #71806e;
+  font-size: 11px;
+  margin-bottom: 7px;
+}
+.coverage-copy > strong {
+  display: block;
+  font-size: 16px;
+}
+.coverage-copy progress {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  height: 7px;
+  margin: 12px 0;
+  accent-color: #54744b;
+  border: 0;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.coverage-copy progress::-webkit-progress-bar {
+  background: #e9eee2;
+}
+.coverage-copy progress::-webkit-progress-value {
+  background: #54744b;
+}
+.coverage-copy p {
+  margin: 5px 0 0;
+  font-size: 12px;
+}
+.coverage-copy .stale-note {
+  color: #8e5c2e;
+}
+.expand-button {
+  align-self: center;
+  min-height: 48px;
+  white-space: nowrap;
+}
+.date-cell.checked {
+  border-bottom-color: #9cae8e;
+}
+.legend {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .discovery-progress {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 18px;
+    gap: 16px;
+  }
+  .expand-button {
+    width: 100%;
+    white-space: normal;
+    padding: 12px;
+  }
+  .coverage-copy progress {
+    max-width: none;
+  }
+}

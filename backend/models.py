@@ -2,6 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
+DISCOVERY_BATCH_SIZE = 5
+
 
 def today():
     return datetime.now(timezone(timedelta(hours=3))).date()
@@ -35,5 +37,41 @@ class Discovery(Search):
 
 def sample_dates(start: date, end: date):
     span = (end - start).days
-    count = min(5, span + 1)
+    count = min(DISCOVERY_BATCH_SIZE, span + 1)
     return [start + timedelta(days=round(i * span / max(count - 1, 1))) for i in range(count)]
+
+
+class Expansion(BaseModel):
+    revision: int = Field(ge=0)
+
+
+class DiscoveryDay(BaseModel):
+    date: date
+
+
+class Coverage(BaseModel):
+    searchedDates: list[str]
+    cachedDates: list[str]
+    staleDates: list[str]
+    totalDates: int
+    remainingDates: int
+    coverageRatio: float
+    canExpand: bool
+
+
+class DiscoveryError(BaseModel):
+    date: str
+    message: str
+    code: int
+
+
+class DiscoveryResult(BaseModel):
+    sessionId: str
+    revision: int
+    startDate: str
+    endDate: str
+    days: list[dict]
+    errors: list[DiscoveryError]
+    sampledDates: list[str]
+    coverage: Coverage
+    status: Literal['ready', 'partial', 'complete']

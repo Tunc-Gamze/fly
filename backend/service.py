@@ -11,7 +11,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import HTTPException
 
-from .models import today
+from .models import Search, today
 from .normalize import normalize
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +33,26 @@ class FlightService:
     def db(self):
         return sqlite3.connect(self.path)
 
+    @staticmethod
+    def cache_key(query):
+        return json.dumps(query.model_dump(mode='json'), sort_keys=True)
+
+    def cached_range(self, query):
+        """Read every fresh matching date without spending provider budget."""
+        from datetime import timedelta
+        found = {}
+        with self.db() as db:
+            for offset in range((query.end_date - query.date).days + 1):
+                day = query.date + timedelta(days=offset)
+                search = Search(**{**query.model_dump(exclude={'end_date'}), 'date': day})
+                row = db.execute('SELECT created, body FROM cache WHERE key=?',
+                                 (self.cache_key(search),)).fetchone()
+                if row and time.time() - row[0] < self.ttl:
+                    found[str(day)] = {**json.loads(row[1]), 'cached': True}
+        return found
+
     async def search(self, query):
-        key = json.dumps(query.model_dump(mode='json'), sort_keys=True)
+        key = self.cache_key(query)
         # One worker + a single lock deduplicates simultaneous misses and bounds concurrency.
         async with self.lock:
             with self.db() as db:

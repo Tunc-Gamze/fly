@@ -15,41 +15,10 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import "./style.css";
+import type { Day, Query, DiscoveryResult } from "./types";
+import { api } from "./api";
+import { DiscoveryProgress } from "./DiscoveryProgress";
 
-type Leg = {
-  airline: string | null;
-  flightNumber: string | null;
-  departureAirport: string | null;
-  departureName: string | null;
-  departureTime: string | null;
-  arrivalAirport: string | null;
-  arrivalName: string | null;
-  arrivalTime: string | null;
-  durationMinutes: number | null;
-  airplane: string | null;
-  travelClass: string | null;
-};
-type Flight = {
-  id: string;
-  date: string;
-  price: number | null;
-  currency: string;
-  legs: Leg[];
-  stops: number;
-  durationMinutes: number | null;
-};
-type Day = {
-  date: string;
-  flights: Flight[];
-  updatedAt: string;
-  cached: boolean;
-};
-type Query = {
-  origin: string;
-  destination: string;
-  adults: number;
-  trip_type: "one_way";
-};
 const localDate = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const today = new Intl.DateTimeFormat("sv-SE", {
@@ -114,36 +83,6 @@ function cheapest(day: Day) {
     .filter((f) => f.price !== null && f.currency === "TRY")
     .sort((a, b) => a.price! - b.price!)[0];
 }
-async function api<T>(path: string, body: unknown): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 260000);
-  try {
-    const res = await fetch("/api/" + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const data = await res.json();
-    if (!res.ok)
-      throw new Error(
-        typeof data.detail === "string" ? data.detail : "Arama tamamlanamadı.",
-      );
-    return data;
-  } catch (e) {
-    if (e instanceof TypeError || e instanceof SyntaxError)
-      throw new Error(
-        "Sunucuya ulaşılamadı veya yanıt okunamadı. Backend’in çalıştığını kontrol edip tekrar deneyin.",
-      );
-    if (e instanceof Error && e.name === "AbortError")
-      throw new Error(
-        "Arama beklenenden uzun sürdü. Tekrar deneyin; tamamlanan tarihler önbellekten alınır.",
-      );
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 function App() {
   const [origin, setOrigin] = useState("ASR"),
     [destination, setDestination] = useState("IST"),
@@ -159,8 +98,15 @@ function App() {
     [error, setError] = useState(""),
     [sort, setSort] = useState("price"),
     [filter, setFilter] = useState("all");
+  const [discovery, setDiscovery] = useState<DiscoveryResult | null>(null);
+  const [expanding, setExpanding] = useState(false);
   const [copied, setCopied] = useState("");
   const best = Object.values(days)
+    .filter(
+      (d) =>
+        !discovery ||
+        (d.date >= discovery.startDate && d.date <= discovery.endDate),
+    )
     .filter((d) => cheapest(d))
     .sort((a, b) => cheapest(a)!.price! - cheapest(b)!.price!);
   const day = days[selected];
@@ -178,6 +124,23 @@ function App() {
           ? (a.durationMinutes ?? Infinity) - (b.durationMinutes ?? Infinity)
           : (a.price ?? Infinity) - (b.price ?? Infinity),
     );
+  function receiveDiscovery(result: DiscoveryResult) {
+    setDiscovery(result);
+    setDays((old) => ({
+      ...old,
+      ...Object.fromEntries(result.days.map((d) => [d.date, d])),
+    }));
+    setError(result.errors.map((e) => e.message).join(" "));
+  }
+  const matchesDiscovery =
+    !!discovery &&
+    mode === "flex" &&
+    active?.origin === airport(origin) &&
+    active?.destination === airport(destination) &&
+    active?.adults === adults &&
+    start === discovery.startDate &&
+    end === discovery.endDate;
+
   async function run(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -187,57 +150,93 @@ function App() {
       adults,
       trip_type: "one_way",
     };
-    const same = JSON.stringify(query) === JSON.stringify(active);
     setBusy(true);
     setError("");
-    setActive(query);
-    if (!same) {
-      setDays({});
-      setSelected("");
-    }
-    setMonth(start.slice(0, 7));
     try {
       let received: Day[];
       if (mode === "flex") {
-        const data = await api<{ days: Day[]; errors: { message: string }[] }>(
-          "discover",
-          { ...query, date: start, end_date: end },
-        );
+        const data = await api<DiscoveryResult>("discover", {
+          ...query,
+          date: start,
+          end_date: end,
+        });
+        setDiscovery(data);
         received = data.days;
         setError(data.errors.map((e) => e.message).join(" "));
-      } else received = [await api<Day>("search", { ...query, date: start })];
-      setDays((old) => ({
-        ...(same ? old : {}),
-        ...Object.fromEntries(received.map((d) => [d.date, d])),
-      }));
+      } else {
+        received = [await api<Day>("search", { ...query, date: start })];
+        setDiscovery(null);
+      }
+      setActive(query);
+      setDays(Object.fromEntries(received.map((d) => [d.date, d])));
       const first = [...received].sort(
         (a, b) =>
           (cheapest(a)?.price ?? Infinity) - (cheapest(b)?.price ?? Infinity),
       )[0];
-      if (first) {
-        setSelected(first.date);
-        setMonth(first.date.slice(0, 7));
-      }
+      setSelected(first?.date ?? "");
+      setMonth((first?.date ?? start).slice(0, 7));
     } catch (e) {
       setError(
         e instanceof Error
           ? e.message
-          : "Bağlantı kurulamadı. Backend’in çalıştığını kontrol edin.",
+          : "Arama tamamlanamadı. Mevcut sonuçlar korundu.",
       );
     } finally {
       setBusy(false);
     }
   }
+  async function expand() {
+    if (
+      !discovery ||
+      busy ||
+      !matchesDiscovery ||
+      !discovery.coverage.canExpand
+    )
+      return;
+    setBusy(true);
+    setExpanding(true);
+    setError("");
+    try {
+      const result = await api<DiscoveryResult>(
+        `discover/${discovery.sessionId}/expand`,
+        { revision: discovery.revision },
+      );
+      receiveDiscovery(result);
+      if (!selected && result.days.length) {
+        setSelected(result.days[0].date);
+        setMonth(result.days[0].date.slice(0, 7));
+      }
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "Keşif genişletilemedi. Mevcut sonuçlar korundu.",
+      );
+    } finally {
+      setBusy(false);
+      setExpanding(false);
+    }
+  }
   async function choose(date: string) {
     if (!active || busy) return;
     setSelected(date);
-    if (days[date] && Date.now() - Date.parse(days[date].updatedAt) < 1800000)
-      return;
     setBusy(true);
     setError("");
     try {
-      const result = await api<Day>("search", { ...active, date });
-      setDays((old) => ({ ...old, [date]: result }));
+      if (
+        discovery &&
+        date >= discovery.startDate &&
+        date <= discovery.endDate
+      ) {
+        receiveDiscovery(
+          await api<DiscoveryResult>(`discover/${discovery.sessionId}/day`, {
+            date,
+          }),
+        );
+      } else {
+        const result = await api<Day>("search", { ...active, date });
+        setDays((old) => ({ ...old, [date]: result }));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Uçuşlar alınamadı.");
     } finally {
@@ -404,7 +403,7 @@ function App() {
             </div>
             <small>
               {mode === "flex"
-                ? "Aralığa yayılmış en fazla 5 gün karşılaştırılır."
+                ? "Önce birkaç günü karşılaştır, istersen keşfi genişlet."
                 : "Seçtiğin güne ait gerçek uçuşlar."}
             </small>
           </div>
@@ -429,6 +428,15 @@ function App() {
                 : "Rotanı ve tarih aralığını seç. Bulunan fiyatlar burada görünsün."}
             </p>
           </div>
+          {discovery && (
+            <DiscoveryProgress
+              result={discovery}
+              busy={busy}
+              expanding={expanding}
+              matchesSearch={matchesDiscovery}
+              onExpand={expand}
+            />
+          )}
           <div className="discovery-grid">
             <div className="calendar panel">
               <div className="calendar-heading">
@@ -477,8 +485,8 @@ function App() {
                   return (
                     <button
                       key={date}
-                      title={`${dateLabel(date)} · ${d ? (price ? money(price.price) : "Fiyat bulunamadı") : "Aranmadı; seçmek en fazla 1 sorgu kullanır"}`}
-                      className={`date-cell ${selected === date ? "selected" : ""} ${isBest ? "cheap" : ""}`}
+                      title={`${dateLabel(date)} · ${d ? (price ? money(price.price) : "Fiyat bulunamadı") : "Henüz kontrol edilmedi; fiyatını görmek için seç"}`}
+                      className={`date-cell ${selected === date ? "selected" : ""} ${isBest ? "cheap" : ""} ${d ? "checked" : ""}`}
                       disabled={
                         !active ||
                         busy ||
@@ -489,7 +497,11 @@ function App() {
                     >
                       <span>{i + 1}</span>
                       <strong>{price ? money(price.price) : "—"}</strong>
-                      {d && !price && <small>Sonuç yok</small>}
+                      {d && !price && (
+                        <small>
+                          {d.flights.length ? "Fiyat yok" : "Uçuş yok"}
+                        </small>
+                      )}
                     </button>
                   );
                 })}
@@ -498,11 +510,13 @@ function App() {
                 <span>
                   <i /> Bulunan en düşük fiyat
                 </span>
-                <span>— Henüz fiyat yok</span>
+                <span>— Henüz kontrol edilmedi</span>
+                <span>✓ Kontrol edildi</span>
               </div>
               <p className="calendar-note">
-                Takvimde yalnızca aranan günler yer alır. Ay değiştirmek sorgu
-                kullanmaz; tüm ayın en ucuz günü garanti edilmez.
+                Fiyatlar kontrol edilen günlere aittir. En ucuz tarih, yalnızca
+                bulunan uçuşlar arasında belirlenir. Seçilen aralık dışındaki
+                günlere ayrıca bakabilirsin.
               </p>
             </div>
             <aside className="panel cheapest">
@@ -601,7 +615,7 @@ function App() {
               </div>
             )}
           </div>
-          {busy ? (
+          {busy && !day ? (
             <div className="skeletons" role="status">
               <span>
                 Uçuşlar araştırılıyor. Bu işlem birkaç dakika sürebilir.

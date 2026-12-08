@@ -3,11 +3,13 @@ from fastapi import FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from .models import Search, Discovery, sample_dates
+from .models import Search, Discovery, Expansion, DiscoveryDay, DiscoveryResult
 from .service import FlightService
+from .discovery import DiscoveryService
 
 app = FastAPI(title='Fly API', version='1.0.0')
 service = FlightService()
+discovery_service = DiscoveryService()
 
 
 @app.exception_handler(RequestValidationError)
@@ -25,17 +27,19 @@ async def search(query: Search):
     return await service.search(query)
 
 
-@app.post('/api/discover')
+@app.post('/api/discover', response_model=DiscoveryResult)
 async def discover(query: Discovery):
-    days, errors = [], []
-    for day in sample_dates(query.date, query.end_date):
-        try:
-            days.append(await service.search(Search(**{**query.model_dump(exclude={'end_date'}), 'date': day})))
-        except HTTPException as error:
-            errors.append({'date': str(day), 'message': error.detail})
-            # Never continue spending quota after an upstream failure.
-            break
-    return {'days': days, 'errors': errors, 'sampledDates': [str(d) for d in sample_dates(query.date, query.end_date)]}
+    return await discovery_service.start(service, query)
+
+
+@app.post('/api/discover/{session_id}/expand', response_model=DiscoveryResult)
+async def expand_discovery(session_id: str, request: Expansion):
+    return await discovery_service.expand(service, session_id, request.revision)
+
+
+@app.post('/api/discover/{session_id}/day', response_model=DiscoveryResult)
+async def discovery_day(session_id: str, request: DiscoveryDay):
+    return await discovery_service.day(service, session_id, request.date)
 
 
 dist = Path(__file__).resolve().parents[1] / 'frontend' / 'dist'
